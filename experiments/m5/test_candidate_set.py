@@ -66,3 +66,29 @@ def test_edited_bundle_and_wrong_split_or_incomplete_set_are_rejected(frozen):
     raw["set.json"] = json.dumps(manifest).encode()
     with pytest.raises(ValueError, match="each M5 seed"):
         load_candidate_set("set.json")
+
+
+@pytest.mark.parametrize("scenario", ["sequence", "pair", "fleet"])
+def test_batch_forwards_manifest_and_rejects_wrong_driver_seed(frozen, monkeypatch, scenario):
+    import subprocess
+    from run_batch import run_case
+
+    runs, _ = frozen
+    selection = load_candidate_set("set.json")
+    out = runs / "trial"
+
+    def other_seed(command, **kwargs):
+        assert command[command.index("--candidate-set") + 1] == "set.json"
+        assert command[command.index("--bundle") + 1] == str(runs / "7/bundle")
+        assert command[1].endswith(f"run_{scenario if scenario != 'sequence' else 'single'}.py")
+        out.mkdir()
+        (out / "run.json").write_text(json.dumps({
+            "status": "verified", "seed": 19, "candidate_set": selection.evidence,
+            "candidate_hashes": selection.models["19"],
+        }))
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", other_seed)
+    report = run_case(out, runs, scenario, 7, 0, selection)
+    assert report["status"] == "invalid"
+    assert "candidate identity differs" in report["error"]
