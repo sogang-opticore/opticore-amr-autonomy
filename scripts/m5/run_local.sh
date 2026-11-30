@@ -4,13 +4,16 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd -P)
 suite=${1:-all}
 [[ $# -le 1 ]] || { echo "Expected at most one suite name." >&2; exit 2; }
-case "$suite" in paired|baseline|blockage|all|faults|pair|fleet|transport|sequence|selected) ;; *) echo "Usage: $0 [paired|baseline|blockage|all|faults|pair|fleet|transport|sequence|selected]" >&2; exit 2;; esac
+case "$suite" in paired|baseline|blockage|all|faults|pair|fleet|transport|sequence|selected|m6-smoke|m6-primary|m6-reference) ;; *) echo "Usage: $0 [paired|baseline|blockage|all|faults|pair|fleet|transport|sequence|selected|m6-smoke|m6-primary|m6-reference]" >&2; exit 2;; esac
 if [[ $suite == selected ]]; then
   [[ -n ${M6_SELECTION_REPORT:-} && -z ${M5_SEED:-} && -z ${M5_CANDIDATE_SET:-} ]] || {
     echo "Set M6_SELECTION_REPORT to the committed winner report for the selected suite." >&2; exit 2;
   }
 elif [[ -n ${M6_SELECTION_REPORT:-} ]]; then
   echo "M6_SELECTION_REPORT requires the selected suite." >&2; exit 2
+fi
+if [[ $suite == m6-primary || $suite == m6-reference ]]; then
+  [[ -n ${M6_OPERATIONS_REPORT:-} ]] || { echo "Set M6_OPERATIONS_REPORT to the selected winner's committed seven-condition report." >&2; exit 2; }
 fi
 kit=${M5_PILOT_KIT:-"$repo/.cowork/m5/input/kit.tgz"}
 candidates=${M5_RUNS:-"$repo/.cowork/m4-mixed/runs"}
@@ -41,13 +44,24 @@ if [[ $suite == all || $suite == fleet || $suite == selected ]]; then
 fi
 git -C "$repo" bundle create "$run/input/autonomy.bundle" HEAD
 git -C "$repo" rev-parse HEAD > "$run/input/revision"
-if [[ $suite == selected ]]; then
+study_mount=()
+if [[ $suite == m6-* ]]; then
+  seeds=()
+  if [[ $suite == m6-smoke ]]; then
+    study_dir="$run/output/study"
+  else
+    study_dir="$repo/.cowork/m6/gazebo"
+  fi
+  mkdir -p "$study_dir"
+  study_mount=(--mount "type=bind,source=$study_dir,target=/study")
+elif [[ $suite == selected ]]; then
   winner=$(git -C "$repo" cat-file blob "HEAD:$M6_SELECTION_REPORT" | python3 -c 'import json, sys; print(json.load(sys.stdin)["selected_seed"])')
   case "$winner" in 7|19|31|43|55) seeds=("$winner");; *) echo "Invalid selected seed." >&2; exit 2;; esac
 else
   seeds=(7 19 31)
 fi
-for seed in "${seeds[@]}"; do
+mkdir -p "$run/input/candidates"
+for seed in ${seeds[@]+"${seeds[@]}"}; do
   mkdir -p "$run/input/candidates/$seed"
   cp -R "$candidates/$seed/bundle" "$run/input/candidates/$seed/"
 done
@@ -57,6 +71,7 @@ docker run --rm --init --shm-size=1g \
   --mount "type=bind,source=$kit,target=/pilot.tgz,readonly" \
   --mount "type=bind,source=$run/input,target=/input,readonly" \
   --mount "type=bind,source=$run/output,target=/results" \
+  ${study_mount[@]+"${study_mount[@]}"} -e M6_OPERATIONS_REPORT="${M6_OPERATIONS_REPORT:-}" \
   -e M6_SELECTION_REPORT="${M6_SELECTION_REPORT:-}" -e M5_SEED="${M5_SEED:-}" -e M5_CANDIDATE_SET="${M5_CANDIDATE_SET:-}" \
   -e LIBGL_ALWAYS_SOFTWARE=1 -e GALLIUM_DRIVER=llvmpipe \
   "$image_id" bash -ec '
