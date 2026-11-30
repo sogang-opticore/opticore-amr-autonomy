@@ -41,3 +41,7 @@ bash scripts/m5/run_local.sh m6-reference
 ```
 
 `.cowork/m6/gazebo/{primary,reference}`에 고정 계획과 슬롯별 `results.json`, 최종 `assessment.json`, 각 시도의 ROS bag·접촉·장애물·실효 파라미터·원시 로그가 남는다. 같은 명령으로 중단된 일정을 재개한다. 시험을 개봉한 뒤에는 같은 시험 결과를 보며 임계값·임무·모델·지원 계층을 조정할 수 없다. [실행기](../../experiments/m6/run_comparison.py)
+
+## 학습용 임무에서의 실기동
+
+11월 30일 소스 `cf0fad1`에서 학습용 횡단 임무로 세 구성의 기동·행위자·센서·접촉·실제 위치 기록을 확인했다. seed 7의 학습 구성은 실제 목표 오차 0.060m로 도착했다. B1과 B0는 120초 후 각각 0.454m·0.443m에서 시간 초과됐다. 세 시행의 계측 무결성 오류는 0개였다. 이 한 임무는 비교 실행기 검증용이며 독립 평가에는 포함하지 않는다. [원시 파일·구성 해시와 세 시행의 판정](../../experiments/m6/gazebo-train-smoke.json)
