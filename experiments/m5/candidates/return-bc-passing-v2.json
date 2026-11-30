@@ -1,4 +1,5 @@
 {
+  "parent_candidate_set": "experiments/m5/candidates/return-bc-v1.json",
   "format": "m5-development-candidates-v1",
   "split": "train",
   "training_source": {
