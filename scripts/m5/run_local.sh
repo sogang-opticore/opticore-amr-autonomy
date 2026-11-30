@@ -43,7 +43,9 @@ if [[ $suite == all || $suite == fleet || $suite == selected ]]; then
   fi
 fi
 git -C "$repo" bundle create "$run/input/autonomy.bundle" HEAD
-git -C "$repo" rev-parse HEAD > "$run/input/revision"
+read -r revision bundle_ref < <(git -C "$repo" bundle list-heads "$run/input/autonomy.bundle" HEAD)
+[[ $bundle_ref == HEAD ]]
+printf '%s\n' "$revision" > "$run/input/revision"
 study_mount=()
 if [[ $suite == m6-* ]]; then
   seeds=()
@@ -55,7 +57,7 @@ if [[ $suite == m6-* ]]; then
   mkdir -p "$study_dir"
   study_mount=(--mount "type=bind,source=$study_dir,target=/study")
 elif [[ $suite == selected ]]; then
-  winner=$(git -C "$repo" cat-file blob "HEAD:$M6_SELECTION_REPORT" | python3 -c 'import json, sys; print(json.load(sys.stdin)["selected_seed"])')
+  winner=$(git -C "$repo" cat-file blob "$revision:$M6_SELECTION_REPORT" | python3 -c 'import json, sys; print(json.load(sys.stdin)["selected_seed"])')
   case "$winner" in 7|19|31|43|55) seeds=("$winner");; *) echo "Invalid selected seed." >&2; exit 2;; esac
 else
   seeds=(7 19 31)
@@ -67,22 +69,27 @@ for seed in ${seeds[@]+"${seeds[@]}"}; do
 done
 echo "$image_id" > "$run/output/docker-image-id"
 echo "Results: $run/output"
-docker run --rm --init --shm-size=1g \
-  --mount "type=bind,source=$kit,target=/pilot.tgz,readonly" \
-  --mount "type=bind,source=$run/input,target=/input,readonly" \
-  --mount "type=bind,source=$run/output,target=/results" \
-  ${study_mount[@]+"${study_mount[@]}"} -e M6_OPERATIONS_REPORT="${M6_OPERATIONS_REPORT:-}" \
-  -e M6_SELECTION_REPORT="${M6_SELECTION_REPORT:-}" -e M5_SEED="${M5_SEED:-}" -e M5_CANDIDATE_SET="${M5_CANDIDATE_SET:-}" \
-  -e LIBGL_ALWAYS_SOFTWARE=1 -e GALLIUM_DRIVER=llvmpipe \
-  "$image_id" bash -ec '
-    cd /tmp
-    tar -xzf /pilot.tgz
-    (cd m2-pilot && sha256sum --quiet -c SHA256SUMS)
-    if test -e /input/fleet.tar; then tar -xf /input/fleet.tar -C m2-pilot/upstream; fi
-    git init -q autonomy
-    cd autonomy
-    git fetch -q /input/autonomy.bundle HEAD
-    git checkout -q --detach FETCH_HEAD
-    test "$(git rev-parse HEAD)" = "$(cat /input/revision)"
-    exec xvfb-run -a -s "-screen 0 1280x720x24" bash scripts/m5/run_on_humble.sh /tmp/m2-pilot/upstream /input/candidates /results/trials "$1"
-  ' m5 "$suite" 2>&1 | tee "$run/output/session.log"
+# Parse the exit with the long-running pipeline so concurrent checkout edits
+# cannot change how this already-started session reports its result.
+{
+  docker run --rm --init --shm-size=1g \
+    --mount "type=bind,source=$kit,target=/pilot.tgz,readonly" \
+    --mount "type=bind,source=$run/input,target=/input,readonly" \
+    --mount "type=bind,source=$run/output,target=/results" \
+    ${study_mount[@]+"${study_mount[@]}"} -e M6_OPERATIONS_REPORT="${M6_OPERATIONS_REPORT:-}" \
+    -e M6_SELECTION_REPORT="${M6_SELECTION_REPORT:-}" -e M5_SEED="${M5_SEED:-}" -e M5_CANDIDATE_SET="${M5_CANDIDATE_SET:-}" \
+    -e LIBGL_ALWAYS_SOFTWARE=1 -e GALLIUM_DRIVER=llvmpipe \
+    "$image_id" bash -ec '
+      cd /tmp
+      tar -xzf /pilot.tgz
+      (cd m2-pilot && sha256sum --quiet -c SHA256SUMS)
+      if test -e /input/fleet.tar; then tar -xf /input/fleet.tar -C m2-pilot/upstream; fi
+      git init -q autonomy
+      cd autonomy
+      git fetch -q /input/autonomy.bundle HEAD
+      git checkout -q --detach FETCH_HEAD
+      test "$(git rev-parse HEAD)" = "$(cat /input/revision)"
+      exec xvfb-run -a -s "-screen 0 1280x720x24" bash scripts/m5/run_on_humble.sh /tmp/m2-pilot/upstream /input/candidates /results/trials "$1"
+    ' m5 "$suite" 2>&1 | tee "$run/output/session.log"
+  exit 0
+}
