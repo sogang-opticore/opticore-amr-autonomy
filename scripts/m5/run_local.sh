@@ -88,6 +88,7 @@ echo "Results: $run/output"
     ${study_mount[@]+"${study_mount[@]}"} -e M6_OPERATIONS_REPORT="${M6_OPERATIONS_REPORT:-}" \
     -e M6_SELECTION_REPORT="${M6_SELECTION_REPORT:-}" -e M5_SEED="${M5_SEED:-}" -e M5_CANDIDATE_SET="${M5_CANDIDATE_SET:-}" \
     -e M6_DEVELOPMENT_GATE="${M6_DEVELOPMENT_GATE:-}" \
+    -e M5_FOLLOWUP_NAVIGATION="${M5_FOLLOWUP_NAVIGATION:-}" \
     -e M6_DEV_MODE="${M6_DEV_MODE:-candidate}" -e M6_DEV_MISSIONS="${M6_DEV_MISSIONS:-}" \
     -e LIBGL_ALWAYS_SOFTWARE=1 -e GALLIUM_DRIVER=llvmpipe \
     "$image_id" bash -ec '

@@ -78,6 +78,7 @@ if [[ $suite == m6-* ]]; then
   exit 0
 fi
 candidate_args=()
+if [[ ${M5_FOLLOWUP_NAVIGATION:-} == true ]]; then candidate_args+=(--followup-navigation); fi
 if [[ -n ${M6_SELECTION_REPORT:-} ]]; then candidate_args+=(--selection-report "$M6_SELECTION_REPORT"); fi
 if [[ -n ${M5_CANDIDATE_SET:-} ]]; then candidate_args+=(--candidate-set "$M5_CANDIDATE_SET"); fi
 if [[ -n ${M5_SEED:-} ]]; then candidate_args+=(--seed "$M5_SEED"); fi
