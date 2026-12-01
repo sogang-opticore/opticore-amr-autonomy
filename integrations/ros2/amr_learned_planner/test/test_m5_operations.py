@@ -371,6 +371,7 @@ def test_applied_feedback_follows_only_the_current_goal_learned_unshielded_twist
 
     policy = M3PolicyNode.__new__(M3PolicyNode)
     policy.goal = (1., (2., 0.), goal(node, 1.))
+    policy.guidance = None
     policy.speed_cap, policy.yaw_cap = .45, .6
     policy.clock_time = lambda: fake_ros.Clock.time
     policy.reset_slew(1.)
@@ -411,6 +412,38 @@ def test_applied_feedback_follows_only_the_current_goal_learned_unshielded_twist
     policy.receive_applied(node.state_pub.messages[-1])
     policy.slew_tick = 3.18
     assert policy.slew_command(3.2, proposal) == proposal.command
+
+
+def test_followup_ignores_a_late_ack_without_restarting_the_stop_epoch(node):
+    from amr_learned_planner.m3_policy_node import M3PolicyNode
+
+    policy = M3PolicyNode.__new__(M3PolicyNode)
+    goal_id = goal(node, 1.)
+    policy.goal = (1., (2., 0.), goal_id)
+    policy.guidance = object()
+    policy.speed_cap, policy.yaw_cap = .45, .6
+    policy.clock_time = lambda: fake_ros.Clock.time
+    policy.reset_slew(1.)
+
+    def acknowledge(stamp, report, **changes):
+        fake_ros.Clock.time = stamp
+        state = {"stamp": stamp, "report_stamp": report, "goal_id": goal_id,
+                 "state": "LEARNED", "active": "learned", "shield_mode": "PASS",
+                 "command": [0., -.075], **changes}
+        policy.receive_applied(string(json.dumps(state)))
+
+    for stop in ({"state": "WAIT_INPUT"}, {"state": "FALLBACK", "active": "dwa"},
+                 {"shield_mode": "STOP"}, {"goal_id": "another-goal"}):
+        t = policy.authority_stamp + .2
+        acknowledge(t, t - .05, **stop)
+        assert policy.slew_epoch == t and policy.applied is None
+        acknowledge(t + .05, t)
+        assert policy.slew_epoch == t and policy.applied is None
+        # A delayed earlier arbiter state cannot restore authority either.
+        acknowledge(t + .02, t + .01)
+        assert policy.applied is None and policy.authority_stamp == t + .05
+        acknowledge(t + .10, t + .05)
+        assert policy.applied == (t + .10, (0., -.075))
 
 
 def test_hybrid_route_computation_counts_toward_the_command_deadline(monkeypatch):

@@ -149,10 +149,17 @@ class M3PolicyNode(Node):
         cmd = state.get("command")
         if (self.goal is None or state.get("goal_id") != self.goal[2] or state.get("state") != "LEARNED"
                 or state.get("active") != "learned" or state.get("shield_mode") != "PASS"
-                or not finite_number(report) or not self.slew_epoch < report <= stamp + .02
+                or not finite_number(report) or report > stamp + .02
                 or stamp - report > .12 or not numeric_pair(cmd)
                 or not 0 <= cmd[0] <= self.speed_cap or abs(cmd[1]) > self.yaw_cap):
             self.reset_slew(stamp)
+            return
+        if report <= self.slew_epoch:
+            # An acknowledgment can arrive one arbiter tick after the stop that
+            # invalidated its report. Reject it without dating the stop anew.
+            self.applied = self.slew_tick = None
+            if self.guidance is None:
+                self.slew_epoch = stamp
             return
         self.applied = stamp, tuple(cmd)
 
