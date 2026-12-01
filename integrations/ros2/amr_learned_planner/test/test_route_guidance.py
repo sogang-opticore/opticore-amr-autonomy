@@ -163,3 +163,29 @@ def test_flank_moves_outward_when_the_far_side_of_a_wide_object_comes_into_view(
     hazard = surface(.5, -.35, .35)
     guide.detour.select(11., robot, route, route[-1], hazard, coverage, True)
     assert guide.detour.blocked
+
+
+def test_dock_diagonal_allows_a_measured_flank_but_aisle_bends_still_use_astar():
+    robot = RobotState(0., 0., 0.)
+    beams = np.linspace(-math.pi, math.pi, 720)
+    coverage = beams, np.ones_like(beams, dtype=bool)
+    face = np.vstack((surface(5.5, -1.55, 1.55), surface(4., 1.1, 2.5)))
+    route = [(0., 0.), (11.68, 0.), (11.84, .13), (12., .26)]
+
+    def acquire(path, hits, scan_coverage):
+        guide = RouteGuidance()
+        for t in (0., .7):
+            guide.detour.select(t, robot, path, path[-1], hits, scan_coverage, True)
+        return guide.detour
+
+    detour = acquire(route, face, coverage)
+    assert detour.origin is not None and detour.offset < -2.
+    assert np.allclose(detour.axis, [1., 0.]) and detour.dock_offset == .26
+    around_shelf = [(0., 0.), (3., 0.), (4., .36), (6., .36), *route[1:]]
+    assert acquire(around_shelf, face, coverage).origin is None
+    # A long diagonal cannot claim the docking exception just because its
+    # last vertex happens to be within the terminal disk.
+    assert acquire([(0., 0.), (9., 0.), route[-1]], face, coverage).origin is None
+    both_blocked = np.vstack((face, surface(4., -2.5, -1.1)))
+    assert acquire(route, both_blocked, coverage).origin is None
+    assert acquire(route, face, (beams, np.zeros_like(beams, dtype=bool))).origin is None
