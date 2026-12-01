@@ -145,6 +145,7 @@ class ScanDetour:
         self.return_from = None
         self.flank_from = None
         self.flank_gate = None
+        self.live_passage = False
         self.dock_offset = 0.0
         self.last_adjustment = -math.inf
         self.blocked = False
@@ -173,6 +174,65 @@ class ScanDetour:
         self.aisle_anchor, self.aisle_approach = anchor, approach
         return suffix
 
+    def join_visible_route(self, robot, path, goal, points, coverage):
+        """Connect the measured flank to a forward point of the latest actual A*."""
+        if self.flank_gate is None or len(coverage) != 4 or math.dist(path[-1], goal) > .12:
+            return None
+        position = np.array([robot.x, robot.y])
+        c, s = math.cos(robot.theta), math.sin(robot.theta)
+        base = np.array([[c, s], [-s, c]])
+        vertices = np.asarray(path)
+        station = (vertices - self.origin) @ self.axis
+        lateral = (vertices - self.origin) @ self.normal
+        progress = float((position - self.origin) @ self.axis)
+        # Only the same local terminal or a forward section *inside the
+        # observed pass* can take over. A route across the wall, on the other
+        # flank or in a parallel aisle cannot borrow this measured connector.
+        candidates = []
+        if math.dist(self.fixed_anchor, goal) <= 1.0:
+            candidates.append(len(path) - 1)
+        for distance in (1.35, .70):
+            section = max(progress + 1.5, self.front + distance)
+            crossings = np.flatnonzero((station[:-1] < section) & (station[1:] >= section))
+            if len(crossings) != 1:
+                continue
+            i = int(crossings[0] + 1)
+            if (abs(lateral[i] - self.offset) < 1.0 and lateral[i] * self.offset > 0.
+                    and i not in candidates):
+                candidates.append(i)
+        for i in candidates:
+            target = base @ (vertices[i] - position)
+            if np.linalg.norm(target) > 7.8 or station[i] < max(progress + .25, self.front + .60):
+                continue
+            # Look for the shortest visible turn around the observed surface.
+            # Keep all gates on the bounded, measured opening. Its outward
+            # extent never comes from the new A* or an arbitrary global strip.
+            first = max(self.front - .85, progress + .35)
+            last = min(self.front + 2.1, station[i] - .25)
+            gates = []
+            if first <= last:
+                for x in np.linspace(first, last, max(2, math.ceil((last - first) / .60) + 1)):
+                    gate = self.origin + x * self.axis + self.offset * self.normal
+                    local = base @ (gate - position)
+                    gates.append((np.linalg.norm(local) + np.linalg.norm(target - local), local, gate))
+            # A straight path becomes eligible only after passing the acquired
+            # face. Before that, preserve the verified turn on the selected side.
+            if progress >= self.front + .45:
+                gates.append((np.linalg.norm(target), None, None))
+            for _, local, gate in sorted(gates, key=lambda item: item[0]):
+                legs = (local, target) if local is not None else (target,)
+                if not observed_passage(points, coverage, *legs):
+                    continue
+                route = [tuple(position)]
+                if gate is not None:
+                    route.append(tuple(gate))
+                route.extend(path[i:])
+                state = path_state(route, robot, 1.35)
+                lead = base @ (np.asarray(state.local_goal) - position)
+                if observed_passage(points, coverage, lead):
+                    return route
+        return None
+
     def select(self, now, robot, path, goal, points, coverage, allow_entry, *, path_revision=None, scan_stamp=None):
         # Even an unchanged A* revision moves in odom when localization
         # updates map->odom. Revalidate its live geometry on a fresh scan.
@@ -180,6 +240,28 @@ class ScanDetour:
                         and path_revision >= self.aisle_revision and scan_stamp is not None
                         and (self.last_anchor_scan is None or scan_stamp > self.last_anchor_scan)
                         and 0 <= now - scan_stamp <= .50)
+        if self.live_passage:
+            live = (path_revision is not None and path_revision >= self.aisle_revision
+                    and scan_stamp is not None and scan_stamp >= self.last_anchor_scan and 0 <= now - scan_stamp <= .50)
+            if live and math.dist((robot.x, robot.y), goal) <= 1.0 and math.dist(path[-1], goal) <= .12:
+                target = np.asarray(goal) - [robot.x, robot.y]
+                c, s = math.cos(robot.theta), math.sin(robot.theta)
+                if observed_passage(points, coverage, np.array([[c, s], [-s, c]]) @ target):
+                    self.reset()
+                    return path
+            route = self.join_visible_route(robot, path, goal, points, coverage) if live else None
+            if route is not None:
+                self.aisle_revision, self.last_anchor_scan = path_revision, scan_stamp
+                self.withdrawn = None
+                self.blocked = False
+                return route
+            self.blocked = True
+            if self.withdrawn is None:
+                self.withdrawn = now, self.aisle_revision, self.last_anchor_scan
+            if not live:
+                return path
+            # A transient scan occlusion may clear at the next update. If it
+            # persists, allow the existing stopped, fresh-plan handoff below.
         if self.withdrawn is not None:
             stopped, old_revision, old_scan = self.withdrawn
             if (path_revision is not None and old_revision is not None and path_revision > old_revision
@@ -193,6 +275,7 @@ class ScanDetour:
                 bearing = math.atan2(target[1], target[0])
                 if self.observed_replacement(robot, path, goal, points, coverage) is not None:
                     self.withdrawn = None
+                    self.live_passage = False
                     self.aisle_revision, self.last_anchor_scan = path_revision, scan_stamp
                     # Hold this tick. follow() checks the new flank before moving.
                 elif (math.dist(position, state.projection) <= .35 and np.linalg.norm(target) >= .35
@@ -206,6 +289,13 @@ class ScanDetour:
                 suffix = self.observed_replacement(robot, path, goal, points, coverage)
                 if suffix is not None:
                     self.last_anchor_scan = scan_stamp
+            if not suffix and current_plan:
+                route = self.join_visible_route(robot, path, goal, points, coverage)
+                if route is not None:
+                    self.live_passage = True
+                    self.aisle_revision, self.last_anchor_scan = path_revision, scan_stamp
+                    self.blocked = False
+                    return route
             if not suffix or math.dist(suffix[-1], goal) > .12:
                 self.withdrawn = now, path_revision, scan_stamp
                 self.blocked = True

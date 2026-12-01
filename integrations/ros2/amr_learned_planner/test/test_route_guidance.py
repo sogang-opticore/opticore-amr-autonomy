@@ -370,3 +370,71 @@ def test_measured_passage_tracks_the_same_physical_opening_from_shifted_astar_ax
     assert not observed_passage(np.array([[.45, .38]]), coverage, near, far)
     partial = np.abs(angles) < .15
     assert not observed_passage(cloud, (angles[partial], valid[partial], coverage[2], depths[partial]), near, far)
+
+
+def test_a_same_side_replanned_astar_can_connect_inside_the_observed_passage():
+    angles = np.linspace(-math.pi, math.pi, 720)
+    valid = np.ones(len(angles), dtype=bool)
+    depths = np.full(len(angles), 8.)
+    coverage = angles, valid, np.array([.25, 0.]), depths
+
+    def active(sign):
+        detour = RouteGuidance().detour
+        detour.origin = np.array([0., 0.])
+        detour.axis = np.array([1., 0.])
+        detour.normal = np.array([0., 1.])
+        detour.front, detour.start_cross, detour.offset = 5., 0., sign * 3.
+        detour.aisle_anchor = detour.fixed_anchor = np.array([9., 0.])
+        detour.aisle_approach = np.array([8.35, 0.])
+        detour.flank_gate = (4.15, sign * 3.)
+        detour.aisle_revision, detour.last_anchor_scan = 1, 0.
+        return detour
+
+    for sign in (-1, 1):
+        robot = RobotState(1., sign * .4, 0.)
+        wall = np.column_stack((np.full(60, 4.), sign * np.linspace(-1.5, 1.55, 60) - robot.y))
+        goal = (13., 0.)
+        path = [(1., robot.y), (5., sign * 2.65), (5.75, sign * 2.65),
+                (6.6, sign * 2.85), (8., sign * 2.85), (9., sign * 2.), goal]
+        detour = active(sign)
+        route = detour.select(1., robot, path, goal, wall, coverage, True, path_revision=2, scan_stamp=1.)
+        assert detour.live_passage and not detour.blocked
+        assert route[-2:] == path[-2:]
+        assert tuple(detour.fixed_anchor) not in route
+        assert route[1][1] == sign * 3.
+        # The tail is live, and stale data cannot extend command authority.
+        detour.select(1.6, robot, path, goal, wall, coverage, True, path_revision=2, scan_stamp=1.)
+        assert detour.blocked
+        detour.select(1.7, robot, path, goal, wall, coverage, True, path_revision=2, scan_stamp=1.7)
+        assert detour.live_passage and not detour.blocked
+        # A newly obscured exit stays stopped even with a valid opening before it.
+        hidden = np.vstack((wall, surface(4.6, sign * 2.7 - robot.y - .4, sign * 2.7 - robot.y + .4),
+                            surface(5.4, sign * 2.8 - robot.y - .4, sign * 2.8 - robot.y + .4)))
+        detour.select(1.8, robot, path, goal, hidden, coverage, True, path_revision=2, scan_stamp=1.8)
+        assert detour.blocked
+        opposite = [(x, -y) for x, y in path]
+        detour = active(sign)
+        detour.select(1., robot, opposite, goal, wall, coverage, True, path_revision=2, scan_stamp=1.)
+        assert detour.blocked and not detour.live_passage
+
+
+def test_visible_terminal_bridge_uses_actual_goal_and_releases_to_docking():
+    detour = RouteGuidance().detour
+    detour.origin = np.zeros(2)
+    detour.axis, detour.normal = np.array([1., 0.]), np.array([0., 1.])
+    detour.front, detour.offset, detour.start_cross = 4., -2.9, 0.
+    detour.flank_gate = (3.15, -2.9)
+    detour.aisle_anchor = detour.fixed_anchor = np.array([7.6, 0.])
+    detour.aisle_approach = np.array([6.95, 0.])
+    detour.live_passage, detour.aisle_revision, detour.last_anchor_scan = True, 2, 1.
+    robot = RobotState(4.6, -2.9, 0.)
+    goal = (8., 0.)
+    path = [(4.6, -2.9), (3.1, -2.9), (3.1, 2.), (7.5, 2.), goal]
+    angles = np.linspace(-math.pi, math.pi, 720)
+    coverage = angles, np.ones(len(angles), dtype=bool), np.array([.25, 0.]), np.full(len(angles), 8.)
+    cloud = np.empty((0, 2))
+    route = detour.select(1.1, robot, path, goal, cloud, coverage, True, path_revision=3, scan_stamp=1.1)
+    assert route == [(robot.x, robot.y), goal] and not detour.blocked
+    robot = RobotState(7.1, 0., 0.)
+    detour.select(2., robot, path, goal, cloud, coverage, True, path_revision=4, scan_stamp=2.)
+    assert detour.origin is None
