@@ -1,6 +1,6 @@
 # M6 독립 Gazebo 평가와 채택 판단
 
-**채택 보류.** 사용한 모델은 `return-bc-passing-v2`의 seed 7이다. 사전 판정은 **증거 부족**이며 주 비교에서 양쪽 모두 유효한 임무는 79/80쌍이다. 이 창고에서는 기존 B1을 계속 사용한다. [채택 기준](gazebo-comparison.md)
+**학습 모델의 채택을 보류하고 기존 B1을 유지한다.** 선정 모델 `return-bc-passing-v2`의 seed 7은 횡단에서 20/20회 완료했고, 정면 접근과 일시 차단에서는 각각 0/20회 완료했다. 동적 완료율은 개선됐지만 접촉률과 정적 운용 지표는 사전 기준을 입증하지 못했다. [채택 기준](gazebo-comparison.md)
 
 ## 시행 범위
 
@@ -8,6 +8,8 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | B1·학습 | 2026-12-01 03:12:46 | 2026-12-01 08:09:32 | 4.95 | 6 | 160 | 159 | 0 | 0 |
 | B0 참조 | 2026-12-01 08:10:00 | 2026-12-01 10:52:25 | 2.71 | 3 | 80 | 80 | 0 | 0 |
+
+주 비교 80쌍 모두에서 B1과 학습 구성의 목표 수신을 ROS 이벤트와 bag 양쪽에서 확인했다. B0 80회도 동일하게 확인했다. 주 비교는 79쌍에서 양쪽 결과가 모두 유효했다. [240회 목표 수신과 중단 기록](../../experiments/m6/independent/goal-receipts.json)
 
 시작은 실행 계획에 고정된 빌드 시작 시각이고, 종료는 로컬 원본 평가기가 최종 판정 파일을 쓴 시각이다. 미실행은 실행기가 벽시계 예산 내에 시작하지 못한 슬롯이다. 접촉과 시간 초과도 유효 시행에 포함한다. [주 비교 계획](../../experiments/m6/independent/primary/plan.json) · [B0 계획](../../experiments/m6/independent/reference/plan.json)
 
@@ -98,10 +100,8 @@
 
 기존 주행기로 복귀할 때는 활성 목표를 취소하고 정지를 확인한 뒤 `planner:=b1 command:=pass`로 새 세션을 시작한다. [운용 및 복귀 절차](../m5/operations.md)
 
-## 불명·발행 전 실패의 원본 기록
+## 중단과 재시도
 
-| 단계 | 분류 | 시행 | 실행기 상세 |
-| --- | --- | --- | --- |
-| primary | unknown | 1 | RuntimeError: Gazebo set_pose rejected request:  Service call timed out  |
+B1 정면 접근의 반복 10에서 목표 수신 후 약 12초(시뮬레이션 시간)에 Gazebo의 장애물 위치 갱신 서비스 `set_pose`가 시간 초과됐다. 기록기는 `INTERRUPTED`를 남겼고, 실행기는 해당 결과를 불명으로 유지한 채 다음 시행으로 넘어갔다. 불명 1회를 포함해 주 비교 평가기가 최종 종료 코드 1을 기록했다. B0 정적 임무의 반복 10에서는 목표 발행 전에 파라미터 조회가 시간 초과됐다. 규약에서 허용한 재시도 한 번으로 해당 임무를 측정했다. [실행별 목표 수신 및 불명 근거](../../experiments/m6/independent/goal-receipts.json) · [B0 시행 기록](../../experiments/m6/independent/reference/results.json)
 
 원본 ROS bag과 실행 로그는 평가한 작업본의 `.cowork/m6/gazebo/{primary,reference}`에 보존했다. 각 시행의 식별자와 파일 해시는 공개한 `results.json`에서 확인할 수 있다. [컨테이너 종료 및 보정 기록](../../experiments/m6/independent/sessions.json)
