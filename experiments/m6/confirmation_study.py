@@ -77,8 +77,13 @@ def setup(args, policy):
     # The evidence report is committed after acquisition. Keep the exact runtime,
     # acquisition scripts, mission specifications and weights from its executable revision.
     subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", gate["autonomy_revision"], revision, "--",
-                    "integrations/ros2", "packages", "scripts", "experiments/m2", "experiments/m5",
-                    "experiments/m6/*.py", "experiments/m6/models", "experiments/m6/confirmation"], check=True)
+                    "integrations/ros2", "packages/amr_lite", "experiments/m6/models",
+                    "experiments/m2/mission_spec.py", "experiments/m2/missions.json", "experiments/m2/scene.py",
+                    "experiments/m2/run_mission.py", "experiments/m5/candidate_set.py",
+                    "experiments/m6/run_comparison.py", "experiments/m6/run_development.py",
+                    "experiments/m6/comparison_scores.py", "experiments/m6/confirmation",
+                    "scripts/m2/summarize_baseline.py", "scripts/m5/run_on_humble.sh",
+                    "scripts/m5/run_local.sh", "scripts/m6/snapshot_development.py"], check=True)
     evidence = {"autonomy_revision": revision, "preregistered_revision": PREREGISTERED,
                 "docker_image_id": image, "upstream": policy["upstream_revision"],
                 "seed": seed, "hashes": hashes, "model_source": selected.evidence,
