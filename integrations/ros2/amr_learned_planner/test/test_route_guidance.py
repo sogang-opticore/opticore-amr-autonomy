@@ -44,13 +44,16 @@ def test_reversal_choice_is_stable_and_terminal_uses_exact_goal():
     turns = []
     for theta in (-.001, .001):
         robot = RobotState(0., 0., theta)
-        _, w = guide.target(1., robot, path, path_state(path, robot, .65), path[-1], empty, (.55, 0))
+        v, w = guide.target(1., robot, path, path_state(path, robot, .65), path[-1], empty, (.55, 0))
+        assert guide.mode == "ALIGN" and guide.turn_error > 3.13
+        assert v == 0 and abs(w) == .6
         turns.append(w)
     assert turns[0]*turns[1] > 0
     robot = RobotState(-9.6, 0., math.pi)
     # The valid grid path may end some distance short of the requested dock.
     v, w = guide.target(3., robot, path, path_state(path, robot, .65), (-9.7, .2), empty, (.5, .2))
     assert guide.mode == "DOCK" and w < 0 and v < .2
+    assert guide.turn_error is None
 
 
 def test_new_surface_in_selected_side_brakes_before_changing_lanes():

@@ -359,7 +359,9 @@ class M3PolicyNode(Node):
             "support_ready": bool(observation is not None and observation.tensor is not None
                                   and observation.fault is None and self.shield_scan is not None
                                   and self.shield_scan[0] == observation.stamps[-1]),
-            **({"navigation_mode": self.guidance.mode, "retained_corridor": self.guidance.retained}
+            **({"navigation_mode": self.guidance.mode, "retained_corridor": self.guidance.retained,
+                "navigation_turn_error_rad": self.guidance.turn_error,
+                "odom_yaw_rad": self.odom[1].theta if self.odom else None}
                if self.guidance else {}),
             "action": action.tolist() if action is not None and np.isfinite(action).all() else None,
             "target": target, "command": command, "inference_ms": inference_ms,
