@@ -239,3 +239,29 @@ def test_changed_astar_tail_is_revalidated_and_withdrawn_flank_requires_a_new_sa
         assert detour.withdrawn and detour.blocked
     assert select(1.7, disconnected, 4, 1.7, clear) is disconnected
     assert detour.origin is None and not detour.blocked
+
+
+def test_only_a_distant_sparse_static_surface_defers_to_a_clear_astar_bend():
+    robot = RobotState(0., 0., 0.)
+    straight = [(0., 0.), (12., 0.)]
+    bend = [(0., 0.), (2., 0.), (3., 1.), (5., 1.), (6., 0.), (12., 0.)]
+
+    def hits(x):
+        return np.column_stack((np.full(4, x), np.linspace(-.06, .06, 4)))
+
+    def observe(guide, t, route, cloud):
+        guide.target(t, robot, route, path_state(route, robot, .65), route[-1], cloud, (.42, 0.))
+        return guide.mode
+
+    guide = RouteGuidance()
+    assert observe(guide, 0., straight, hits(4.2)) == "TRACK"
+    for t in np.arange(.2, 2., .2):
+        assert observe(guide, t, bend, hits(4.2)) == "TRACK"
+    guide.reset()
+    modes = [observe(guide, t, straight, hits(4.2)) for t in np.arange(0., 1.5, .2)]
+    assert modes[0] == "TRACK" and modes[-1] == "PASS"
+    guide.reset()
+    assert observe(guide, 0., straight, hits(3.2)) == "PASS"
+    guide.reset()
+    observe(guide, 0., straight, hits(4.2))
+    assert observe(guide, .2, straight, hits(3.9)) == "PASS"
