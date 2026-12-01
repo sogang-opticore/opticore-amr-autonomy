@@ -189,3 +189,19 @@ def test_dock_diagonal_allows_a_measured_flank_but_aisle_bends_still_use_astar()
     both_blocked = np.vstack((face, surface(4., -2.5, -1.1)))
     assert acquire(route, both_blocked, coverage).origin is None
     assert acquire(route, face, (beams, np.zeros_like(beams, dtype=bool))).origin is None
+
+
+def test_far_flank_corner_uses_remaining_measured_room_before_reaching_it():
+    detour = RouteGuidance().detour
+    detour.origin = np.array([0., 0.])
+    detour.axis, detour.normal = np.array([1., 0.]), np.array([0., 1.])
+    detour.front, detour.offset, detour.start_cross = 6., -2.9, 0.
+    robot = RobotState(5., -2.9, 0.)
+    path = [(0., 0.), (12., 0.)]
+    beams = np.linspace(-math.pi, math.pi, 720)
+    coverage = beams, np.ones_like(beams, dtype=bool)
+    # The lip clears the immediate 1.1 m segment but narrows the next metre.
+    lip = np.column_stack((np.linspace(1.55, 1.9, 20), np.full(20, .54)))
+    detour.select(1., robot, path, path[-1], lip, coverage, True)
+    assert detour.offset == -3. and detour.flank_from == (robot.x, robot.y)
+    assert not detour.blocked

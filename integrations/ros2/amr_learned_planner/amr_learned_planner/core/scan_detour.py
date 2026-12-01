@@ -3,7 +3,7 @@ import math
 
 import numpy as np
 
-from amr_lite.planning.path_utils import path_state
+from amr_lite.planning.path_utils import path_state, sample_ahead
 
 
 def visible(coverage, bearing):
@@ -158,11 +158,13 @@ class ScanDetour:
             route.append(tuple(goal))
         state = path_state(route, robot, 1.1)
         ahead = base @ (np.asarray(state.local_goal) - position)
+        farther = base @ (np.asarray(sample_ahead(route, state.segment_index, state.projection, 2.1)) - position)
         gap = clearance(points, ahead)
         # A wide face can hide its far corner. Inspect the newly revealed
         # flank before entering the narrow part, while a side shift is still
         # reachable. A central obstruction still results in an immediate stop.
-        if (gap < .54 and self.return_from is None and progress >= self.front - 2.0
+        forward_gap = min(gap, clearance(points, farther))
+        if (forward_gap < .63 and self.return_from is None and progress >= self.front - 2.0
                 and now - self.last_adjustment > .45 and np.linalg.norm(ahead) > .25):
             tangent = ahead / np.linalg.norm(ahead)
             along = points @ tangent
@@ -171,22 +173,23 @@ class ScanDetour:
             alternatives = []
             if not np.any(closed):
                 for change in (.22, -.22, .40, -.40):
-                    new_offset = self.offset + change
-                    if (abs(new_offset + self.start_cross) > 3.0 or new_offset * self.offset <= 0
-                            or abs(new_offset) < .68):
+                    new_offset = np.clip(self.offset + change + self.start_cross, -3., 3.) - self.start_cross
+                    if (new_offset * self.offset <= 0 or abs(new_offset) < .68
+                            or abs(new_offset - self.offset) < .025):
                         continue
                     shifted = self.origin + self.normal * new_offset
                     targets = [shifted + self.axis * (progress + d) for d in (1.1, 2.1)]
                     near, far = [base @ (point - position) for point in targets]
                     free = min(clearance(points, near), clearance(points, far))
-                    if free >= max(.49, gap + .07) and visible(coverage, math.atan2(near[1], near[0])):
+                    if free >= max(.49, forward_gap + .05) and visible(coverage, math.atan2(near[1], near[0])):
                         alternatives.append((min(.72, free), -abs(change), new_offset, targets))
             if alternatives:
                 _, _, self.offset, targets = max(alternatives, key=lambda item: item[:2])
                 self.last_adjustment = now
                 self.flank_from = tuple(position)
                 route = [self.flank_from, *(tuple(point) for point in targets), tuple(goal)]
-                ahead = base @ (np.asarray(path_state(route, robot, 1.1).local_goal) - position)
+                state = path_state(route, robot, 1.1)
+                ahead = base @ (np.asarray(state.local_goal) - position)
                 gap = clearance(points, ahead)
         self.blocked = gap < .41 or not visible(coverage, math.atan2(ahead[1], ahead[0]))
         return route
