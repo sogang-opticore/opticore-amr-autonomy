@@ -317,7 +317,7 @@ class M3PolicyNode(Node):
         if self.guidance is not None:
             if self.previous_corridor is None and self.guidance.straight_corridor(self.path[1], self.goal[1]):
                 self.previous_corridor = self.path[1]
-            if self.previous_corridor and self.navigation_scan is not None:
+            if self.navigation_scan is not None:
                 stamp, capture_pose, captures = self.navigation_scan
                 robot = self.odom[1]
                 if 0 <= now - stamp <= .50:
@@ -327,8 +327,10 @@ class M3PolicyNode(Node):
                     # current odometry heading used for local path selection.
                     angles, valid = self.navigation_coverage
                     coverage = angles + capture_pose[2] - robot.theta, valid
-                    previous = [to_local(p) for p in self.previous_corridor]
+                    previous = [to_local(p) for p in self.previous_corridor] if self.previous_corridor else None
                     current = self.guidance.select_corridor(now, robot, current, previous, points, coverage)
+                    current = self.guidance.detour.select(now, robot, current, goal, points, coverage,
+                        allow_entry=not self.guidance.retained)
         return current, goal
 
     def publish(self, now, status, fault=None, observation=None, action=None, target=None,
