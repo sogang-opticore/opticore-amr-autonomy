@@ -135,6 +135,8 @@ class ScanDetour:
     def reset(self):
         self.origin = None
         self.last_face = None
+        self.face_span = None
+        self.terminal_in_aisle = False
         self.clear_side_since = {}
         self.aisle_anchor = None
         self.aisle_approach = None
@@ -155,12 +157,24 @@ class ScanDetour:
         if (self.fixed_anchor is None or self.return_from is not None or math.dist(path[-1], goal) > .12
                 or (np.array([robot.x, robot.y]) - self.origin) @ self.axis > self.front - .35):
             return None
-        replacement = same_aisle_replacement(path, self.origin, self.axis, self.normal, self.front, self.fixed_anchor)
+        c, s = math.cos(robot.theta), math.sin(robot.theta)
+        base = np.array([[c, s], [-s, c]])
+        position = np.asarray([robot.x, robot.y]) - self.origin
+        measured_band = None
+        if self.face_span is not None:
+            depth = points @ (base @ self.axis) + position @ self.axis
+            cross = points @ (base @ self.normal) + position @ self.normal
+            sides = np.sort(cross[np.abs(depth - self.front) <= .45])
+            for group in np.split(sides, np.flatnonzero(np.diff(sides) > .28) + 1):
+                if (len(group) >= 8 and group[0] < -self.start_cross - .38
+                        and group[-1] > -self.start_cross + .38):
+                    measured_band = max(group[0], self.face_span[0]), min(group[-1], self.face_span[1])
+                    break
+        replacement = same_aisle_replacement(path, self.origin, self.axis, self.normal, self.front,
+                                             self.fixed_anchor, measured_band=measured_band)
         if replacement is None:
             return None
         face, anchor, approach, suffix = replacement
-        c, s = math.cos(robot.theta), math.sin(robot.theta)
-        base = np.array([[c, s], [-s, c]])
         target = base @ (face - [robot.x, robot.y])
         if np.linalg.norm(target) > 7.5 or not visible(coverage, math.atan2(target[1], target[0])):
             return None
@@ -189,7 +203,9 @@ class ScanDetour:
         # observed pass* can take over. A route across the wall, on the other
         # flank or in a parallel aisle cannot borrow this measured connector.
         candidates = []
-        if math.dist(self.fixed_anchor, goal) <= 1.0:
+        current_dock_in_band = (self.terminal_in_aisle and self.face_span[0] + .38 <= lateral[-1]
+                                <= self.face_span[1] - .38)
+        if current_dock_in_band or math.dist(self.fixed_anchor, goal) <= 1.0:
             candidates.append(len(path) - 1)
         for distance in (1.35, .70):
             section = max(progress + 1.5, self.front + distance)
@@ -320,6 +336,14 @@ class ScanDetour:
                 self.aisle_revision = path_revision
                 self.last_anchor_scan = scan_stamp
                 self.aisle_approach = approach_to_anchor(prefix)
+                # A straight aisle may end with a finite diagonal into its
+                # dock. Register the actual original A* tail inside the
+                # measured aisle before the robot loses sight of the face.
+                tail = np.asarray(suffix) - self.origin
+                low, high = self.face_span
+                cross = tail @ self.normal
+                self.terminal_in_aisle = bool(np.all(np.diff(tail @ self.axis) >= -.02)
+                                              and np.all((cross >= low + .38) & (cross <= high - .38)))
         else:
             return self.follow(now, robot, path, goal, points, coverage)
         if self.origin is None:
@@ -393,7 +417,7 @@ class ScanDetour:
                         gap = min(clearance(points, entry), clearance(points, flank), side_gap)
                         required_gap = .46 if margin == .90 else .52
                         if gap >= required_gap and visible(coverage, math.atan2(flank[1], flank[0])):
-                            alternatives.append((front, margin != .90, -min(gap, 1.), abs(offset), offset))
+                            alternatives.append((front, margin != .90, -min(gap, 1.), abs(offset), offset, lo, hi))
             if not alternatives:
                 self.last_face = None
                 self.clear_side_since.clear()
@@ -407,12 +431,13 @@ class ScanDetour:
                 self.last_face = face, now
                 self.clear_side_since.clear()
             alternatives = [item for item in alternatives if abs(item[0] - front) <= .22]
-            signs = {math.copysign(1., item[-1]) for item in alternatives}
+            signs = {math.copysign(1., item[4]) for item in alternatives}
             self.clear_side_since = {key: self.clear_side_since.get(key, now) for key in signs}
-            eligible = [item for item in alternatives if now - self.clear_side_since[math.copysign(1., item[-1])] >= .60]
+            eligible = [item for item in alternatives if now - self.clear_side_since[math.copysign(1., item[4])] >= .60]
             if not eligible:
                 return path
-            front, _, _, _, offset = min(eligible)
+            front, _, _, _, offset, lo, hi = min(eligible)
+            self.face_span = lo, hi
             self.origin, self.axis, self.normal = position, axis, normal
             self.front, self.offset = front, offset
             self.start_cross = left

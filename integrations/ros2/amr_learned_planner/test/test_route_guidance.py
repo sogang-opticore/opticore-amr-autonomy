@@ -438,3 +438,40 @@ def test_visible_terminal_bridge_uses_actual_goal_and_releases_to_docking():
     robot = RobotState(7.1, 0., 0.)
     detour.select(2., robot, path, goal, cloud, coverage, True, path_revision=4, scan_stamp=2.)
     assert detour.origin is None
+
+
+def test_displaced_astar_witness_requires_a_continuous_face_in_both_scans():
+    angles = np.linspace(-math.pi, math.pi, 720)
+    coverage = angles, np.ones(len(angles), dtype=bool)
+    robot = RobotState(0., 0., 0.)
+    for sign in (-1, 1):
+        face = np.column_stack((np.full(100, 5.), sign * np.linspace(-2.4, 1.8, 100)))
+        route = [(0., 0.), (5., 0.), (6.5, -1.25 * sign), (9., -1.25 * sign), (11., -1.25 * sign)]
+        detour = RouteGuidance().detour
+        detour.origin = np.zeros(2)
+        detour.axis, detour.normal = np.array([1., 0.]), np.array([0., 1.])
+        detour.front, detour.start_cross = 5., 0.
+        detour.fixed_anchor = np.array([9., 0.])
+        detour.face_span = tuple(sorted((-2.4 * sign, 1.8 * sign)))
+        assert detour.observed_replacement(robot, route, route[-1], face, coverage)
+        assert np.allclose(detour.aisle_anchor, (9., -1.25 * sign))
+        split = face[np.abs(sign * face[:, 1] + .90) > .25]
+        assert detour.observed_replacement(robot, route, route[-1], split, coverage) is None
+        detour.face_span = (-1.1, 1.1)
+        assert detour.observed_replacement(robot, route, route[-1], face, coverage) is None
+
+
+def test_dock_diagonal_is_registered_only_inside_the_original_finite_observed_aisle():
+    angles = np.linspace(-math.pi, math.pi, 720)
+    coverage = angles, np.ones(len(angles), dtype=bool)
+    robot = RobotState(0., 0., 0.)
+    face = np.column_stack((np.full(80, 5.5), np.linspace(-2.15, 2.15, 80)))
+    for end, expected in (([(10., 1.25), (11., 1.25)], True),
+                          ([(10., 3.), (11., 3.)], False),
+                          ([(10., .7), (9.4, .8), (11., 1.)], False)):
+        path = [(0., 0.), (9., 0.), *end]
+        detour = RouteGuidance().detour
+        for stamp in (0., .8):
+            detour.select(stamp, robot, path, path[-1], face, coverage, True, path_revision=1, scan_stamp=stamp)
+        assert np.allclose(detour.fixed_anchor, [9., 0.])
+        assert detour.terminal_in_aisle == expected
