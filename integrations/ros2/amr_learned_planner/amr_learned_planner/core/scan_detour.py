@@ -30,6 +30,8 @@ class ScanDetour:
         self.origin = None
         self.last_face = None
         self.return_from = None
+        self.flank_from = None
+        self.last_adjustment = -math.inf
         self.blocked = False
 
     def select(self, now, robot, path, goal, points, coverage, allow_entry):
@@ -70,7 +72,7 @@ class ScanDetour:
                         or not lo + left < -.38 < .38 < hi + left or hi - lo < 1.0):
                     continue
                 for sign, edge in [(-1, lo), (1, hi)]:
-                    offset = edge + sign * .72
+                    offset = edge + sign * .90
                     if abs(offset + left) > 3.0:
                         continue
                     entry = transform @ [front - .85, offset]
@@ -95,6 +97,7 @@ class ScanDetour:
                 return path
             self.origin, self.axis, self.normal = position, axis, normal
             self.front, self.offset = front, offset
+            self.start_cross = left
 
         position = np.array([robot.x, robot.y])
         progress = float((position - self.origin) @ self.axis)
@@ -120,8 +123,11 @@ class ScanDetour:
             # the flank comes into view; an occluded return route is never cut.
             advance = max(self.front + .9, progress + 2.0)
             shifted = self.origin + self.normal * self.offset
-            route = [tuple(self.origin), tuple(shifted + self.axis * (self.front - .85)),
-                     tuple(shifted + self.axis * advance)]
+            if self.flank_from is not None:
+                route = [self.flank_from, tuple(shifted + self.axis * advance)]
+            else:
+                route = [tuple(self.origin), tuple(shifted + self.axis * (self.front - .85)),
+                         tuple(shifted + self.axis * advance)]
             if advance > goal_progress + 2.5:
                 self.blocked = True
                 return route
@@ -129,5 +135,35 @@ class ScanDetour:
             route.append(tuple(goal))
         state = path_state(route, robot, 1.1)
         ahead = base @ (np.asarray(state.local_goal) - position)
-        self.blocked = clearance(points, ahead) < .41 or not visible(coverage, math.atan2(ahead[1], ahead[0]))
+        gap = clearance(points, ahead)
+        # A wide face can hide its far corner. Inspect the newly revealed
+        # flank before entering the narrow part, while a side shift is still
+        # reachable. A central obstruction still results in an immediate stop.
+        if (gap < .54 and self.return_from is None and progress >= self.front - 2.0
+                and now - self.last_adjustment > .45 and np.linalg.norm(ahead) > .25):
+            tangent = ahead / np.linalg.norm(ahead)
+            along = points @ tangent
+            side = points @ np.array([-tangent[1], tangent[0]])
+            closed = (along > 0.) & (along <= 1.25) & (np.abs(side) <= .29)
+            alternatives = []
+            if not np.any(closed):
+                for change in (.22, -.22, .40, -.40):
+                    new_offset = self.offset + change
+                    if (abs(new_offset + self.start_cross) > 3.0 or new_offset * self.offset <= 0
+                            or abs(new_offset) < .68):
+                        continue
+                    shifted = self.origin + self.normal * new_offset
+                    targets = [shifted + self.axis * (progress + d) for d in (1.1, 2.1)]
+                    near, far = [base @ (point - position) for point in targets]
+                    free = min(clearance(points, near), clearance(points, far))
+                    if free >= max(.49, gap + .07) and visible(coverage, math.atan2(near[1], near[0])):
+                        alternatives.append((min(.72, free), -abs(change), new_offset, targets))
+            if alternatives:
+                _, _, self.offset, targets = max(alternatives, key=lambda item: item[:2])
+                self.last_adjustment = now
+                self.flank_from = tuple(position)
+                route = [self.flank_from, *(tuple(point) for point in targets), tuple(goal)]
+                ahead = base @ (np.asarray(path_state(route, robot, 1.1).local_goal) - position)
+                gap = clearance(points, ahead)
+        self.blocked = gap < .41 or not visible(coverage, math.atan2(ahead[1], ahead[0]))
         return route

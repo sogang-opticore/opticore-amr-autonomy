@@ -136,3 +136,27 @@ def test_wide_surface_needs_a_clear_flank_and_rechecks_the_next_segment():
     for t in (0., 1.):
         closed_both = np.vstack((closed, surface(4., -2.5, -1.1)))
         assert guide.detour.select(t, robot, route, route[-1], closed_both, coverage, True) is route
+
+
+def test_flank_moves_outward_when_the_far_side_of_a_wide_object_comes_into_view():
+    guide = RouteGuidance()
+    route = [(0., 0.), (12., 0.)]
+    beams = np.linspace(-math.pi, math.pi, 720)
+    coverage = beams, np.ones_like(beams, dtype=bool)
+    robot = RobotState(0., 0., 0.)
+    # Keep the left flank occupied so that approach chooses the right.
+    face = np.vstack((surface(5.5, -1.55, 1.55), surface(4., 1.1, 2.5)))
+    for t in (0., .8):
+        guide.detour.select(t, robot, route, route[-1], face, coverage, True)
+    chosen = guide.detour.offset
+    robot = RobotState(5.4, chosen, 0.)
+    # The far side protrudes to 0.39 m of our currently planned segment.
+    side = np.column_stack((np.linspace(.65, 1.5, 25), np.full(25, .39)))
+    guide.detour.select(10., robot, route, route[-1], side, coverage, True)
+    assert chosen > guide.detour.offset >= -3.
+    assert not guide.detour.blocked
+    assert guide.detour.flank_from == (robot.x, robot.y)
+    # A new central hazard must still stop movement.
+    hazard = surface(.5, -.35, .35)
+    guide.detour.select(11., robot, route, route[-1], hazard, coverage, True)
+    assert guide.detour.blocked
