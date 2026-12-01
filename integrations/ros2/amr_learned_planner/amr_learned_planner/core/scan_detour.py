@@ -3,6 +3,7 @@ import math
 
 import numpy as np
 
+from amr_learned_planner.core.aisle_rejoin import approach_to_anchor, matching_suffix, straight_prefix
 from amr_lite.planning.path_utils import path_state, sample_ahead
 
 
@@ -29,18 +30,65 @@ class ScanDetour:
     def reset(self):
         self.origin = None
         self.last_face = None
+        self.clear_side_since = {}
+        self.aisle_anchor = None
+        self.aisle_approach = None
+        self.withdrawn = None
         self.return_from = None
         self.flank_from = None
         self.dock_offset = 0.0
         self.last_adjustment = -math.inf
         self.blocked = False
 
-    def select(self, now, robot, path, goal, points, coverage, allow_entry):
-        """Select a flank, follow its visible edge, then verify a line back to the route."""
-        if self.origin is None:
+    def select(self, now, robot, path, goal, points, coverage, allow_entry, *, path_revision=None, scan_stamp=None):
+        if self.withdrawn is not None:
+            stopped, old_revision, old_scan = self.withdrawn
+            if (path_revision is not None and old_revision is not None and path_revision > old_revision
+                    and scan_stamp is not None and old_scan is not None and old_scan < scan_stamp <= now
+                    and now - scan_stamp <= .50 and now - stopped >= .20
+                    and abs(robot.v) <= .06 and abs(robot.w) <= .12 and math.dist(path[-1], goal) <= .12):
+                state = path_state(path, robot, 1.1)
+                position = np.array([robot.x, robot.y])
+                c, s = math.cos(robot.theta), math.sin(robot.theta)
+                target = np.array([[c, s], [-s, c]]) @ (np.asarray(state.local_goal) - position)
+                bearing = math.atan2(target[1], target[0])
+                if (math.dist(position, state.projection) <= .35 and np.linalg.norm(target) >= .35
+                        and abs(bearing) < .55 and visible(coverage, bearing) and clearance(points, target) >= .46):
+                    self.reset()
+            return path
+        if self.aisle_anchor is not None:
+            suffix = matching_suffix(path, self.aisle_anchor, self.aisle_approach)
+            if not suffix or math.dist(suffix[-1], goal) > .12:
+                self.withdrawn = now, path_revision, scan_stamp
+                self.blocked = True
+                return path
+            route = self.follow(now, robot, path, self.aisle_anchor, points, coverage)
+        elif self.origin is None:
             if not allow_entry:
                 return path
             state = path_state(path, robot, .8)
+            split = straight_prefix(path, state, goal)
+            if split is None:
+                return self.follow(now, robot, path, goal, points, coverage, state)
+            prefix, suffix = split
+            route = self.follow(now, robot, prefix, prefix[-1], points, coverage)
+            if self.origin is not None:
+                if math.dist(self.origin, prefix[-1]) < self.front + 1.50:
+                    self.reset()
+                    return path
+                self.aisle_anchor = np.asarray(prefix[-1])
+                self.aisle_approach = approach_to_anchor(prefix)
+        else:
+            return self.follow(now, robot, path, goal, points, coverage)
+        if self.origin is None:
+            return path
+        join = 0 if math.dist(route[-1], suffix[0]) > .01 else 1
+        return [*route, *suffix[join:]]
+
+    def follow(self, now, robot, path, goal, points, coverage, state=None):
+        """Select a flank, follow its visible edge, then verify a line back to the route."""
+        if self.origin is None:
+            state = state or path_state(path, robot, .8)
             start = np.asarray(state.projection)
             dx, dy = goal[0] - start[0], goal[1] - start[1]
             length = math.hypot(dx, dy)
@@ -91,30 +139,38 @@ class ScanDetour:
                 if (not 1.6 < front < min(7.4, physical_goal - 1.) or x.max() - front > .65
                         or not lo + left < -.38 < .38 < hi + left or hi - lo < 1.0):
                     continue
-                for sign, edge in [(-1, lo), (1, hi)]:
-                    offset = edge + sign * .90
-                    if abs(offset + left) > 3.0:
-                        continue
-                    entry = transform @ [front - .85, offset]
-                    flank = transform @ [front + .10, offset]
-                    zone = (along >= front - 1.) & (along <= front + 1.)
-                    side_gap = float(np.min(np.abs(side[zone] - offset), initial=8.))
-                    gap = min(clearance(points, entry), clearance(points, flank), side_gap)
-                    if gap < .46 or not visible(coverage, math.atan2(flank[1], flank[0])):
-                        continue
-                    alternatives.append((front, -min(gap, 1.), abs(offset), offset))
+                zone = (along >= front - 1.) & (along <= front + 1.)
+                for margin in (.90, .75, .65, .55, 1.05, 1.20):
+                    for sign, edge in ((-1, lo), (1, hi)):
+                        offset = edge + sign * margin
+                        if abs(offset + left) > 3.0:
+                            continue
+                        entry = transform @ [front - .85, offset]
+                        flank = transform @ [front + .10, offset]
+                        side_gap = float(np.min(np.abs(side[zone] - offset), initial=8.))
+                        gap = min(clearance(points, entry), clearance(points, flank), side_gap)
+                        required_gap = .46 if margin == .90 else .52
+                        if gap >= required_gap and visible(coverage, math.atan2(flank[1], flank[0])):
+                            alternatives.append((front, margin != .90, -min(gap, 1.), abs(offset), offset))
             if not alternatives:
                 self.last_face = None
+                self.clear_side_since.clear()
                 return path
-            front, _, _, offset = min(alternatives)
+            front = min(alternatives)[0]
             position = np.array([robot.x, robot.y])
-            normal = np.array([-axis[1], axis[0]])
-            face = position + axis * front + normal * offset
+            # Returns span the aisle centre. Track that measured intersection
+            # independently of which of the open flanks currently ranks first.
+            face = position + axis * front - normal * left
             if self.last_face is None or np.linalg.norm(face - self.last_face[0]) > .22:
                 self.last_face = face, now
+                self.clear_side_since.clear()
+            alternatives = [item for item in alternatives if abs(item[0] - front) <= .22]
+            signs = {math.copysign(1., item[-1]) for item in alternatives}
+            self.clear_side_since = {key: self.clear_side_since.get(key, now) for key in signs}
+            eligible = [item for item in alternatives if now - self.clear_side_since[math.copysign(1., item[-1])] >= .60]
+            if not eligible:
                 return path
-            if now - self.last_face[1] < .60:
-                return path
+            front, _, _, _, offset = min(eligible)
             self.origin, self.axis, self.normal = position, axis, normal
             self.front, self.offset = front, offset
             self.start_cross = left
