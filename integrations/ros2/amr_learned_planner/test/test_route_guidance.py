@@ -3,7 +3,7 @@ import math
 import numpy as np
 
 from amr_learned_planner.core.route_guidance import RouteGuidance
-from amr_learned_planner.core.scan_detour import measured_return_target
+from amr_learned_planner.core.scan_detour import measured_lane, measured_return_target, observed_passage
 from amr_lite.envs.dynamics import RobotState
 from amr_lite.planning.path_utils import path_state
 
@@ -325,3 +325,48 @@ def test_only_a_distant_sparse_static_surface_defers_to_a_clear_astar_bend():
     guide.reset()
     observe(guide, 0., straight, hits(4.2))
     assert observe(guide, .2, straight, hits(3.9)) == "PASS"
+
+
+def test_measured_passage_tracks_the_same_physical_opening_from_shifted_astar_axes():
+    robot = RobotState(1., 0., 0.)
+    angles = np.linspace(-math.pi, math.pi, 720)
+    valid = np.ones(len(angles), dtype=bool)
+    depths = np.full(len(angles), 8.)
+    coverage = angles, valid, np.array([.25, 0.]), depths
+    for sign in (-1, 1):
+        # Face and outer rack enclose a 2 m-wide passage at the robot's side.
+        face = np.column_stack((np.full(65, 4.), sign * np.linspace(.1, 2.4, 65)))
+        rack = np.column_stack((np.linspace(3.2, 5.1, 50), np.full(50, sign * 4.4)))
+        cloud = np.vstack((face, rack))
+        for axis_y in (0., sign * .6):
+            detour = RouteGuidance().detour
+            detour.origin = np.array([0., axis_y])
+            detour.front, detour.start_cross = 5., 0.
+            detour.axis, detour.normal = np.array([1., 0.]), np.array([0., 1.])
+            detour.offset = sign * 2.9 - axis_y
+            path = [(0., axis_y), (12., axis_y)]
+            updated = detour.select(1., robot, path, path[-1], cloud, coverage, True)
+            assert math.isclose(updated[1][1], sign * 3.4) and not detour.blocked
+            assert updated[-1] == path[-1]
+            # Invalidating a beam on the next drive chord must stop the
+            # previously accepted lane even when all endpoint returns look clear.
+            aim = np.asarray(path_state(updated, robot, 1.35).local_goal) - [robot.x, robot.y]
+            bearing = math.atan2(aim[1], aim[0] - .25)
+            missing = valid.copy()
+            missing[np.argmin(np.abs(angles - bearing))] = False
+            detour.select(1.1, robot, path, path[-1], cloud, (angles, missing, coverage[2], depths), True)
+            assert detour.blocked
+        assert measured_lane(face, np.array([1., 0.]), np.array([0., sign]), 4., 2.9) is None
+
+    # A side surface can hide an otherwise clear outgoing leg. Only the raw
+    # rays intersecting the swept footprint can establish visibility.
+    cloud = np.empty((0, 2))
+    near, far = np.array([1.4, .3]), np.array([2.4, .7])
+    assert observed_passage(cloud, coverage, near, far)
+    obscured = depths.copy()
+    obscured[np.argmin(np.abs(angles - .29))] = 1.45
+    assert not observed_passage(cloud, (angles, valid, coverage[2], obscured), near, far)
+    assert not observed_passage(cloud, coverage[:2], near, far)
+    assert not observed_passage(np.array([[.45, .38]]), coverage, near, far)
+    partial = np.abs(angles) < .15
+    assert not observed_passage(cloud, (angles[partial], valid[partial], coverage[2], depths[partial]), near, far)

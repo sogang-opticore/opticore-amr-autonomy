@@ -11,7 +11,7 @@ from amr_lite.planning.path_utils import path_state, sample_ahead
 
 
 def visible(coverage, bearing):
-    angles, valid = coverage
+    angles, valid = coverage[:2]
     sector = np.cos(angles - bearing) >= math.cos(.35)
     return np.count_nonzero(sector) >= 12 and np.mean(valid[sector]) >= .90
 
@@ -24,6 +24,73 @@ def clearance(points, target):
     unit = np.asarray(target) / length
     t = np.clip(points @ unit, 0., length)
     return float(np.min(np.hypot(*(points - t[:, None] * unit).T), initial=8.))
+
+
+def measured_lane(points, direction, side, front, previous):
+    """Find a connected opening between the obstacle and the next observed surface."""
+    along, cross = points @ direction, points @ side
+    # Pool the side returns beside the leading face. Both boundaries need
+    # repeated hits, and an object between them splits the opening.
+    slab = np.abs(along - front) <= 1.25
+    sides = np.sort(cross[slab])
+    openings = np.flatnonzero(np.diff(sides) >= .98)
+    for i in openings:
+        low, high = sides[i:i + 2]
+        if not low < previous < high:
+            continue
+        if np.count_nonzero(sides[:i + 1] >= low - .25) < 3 or np.count_nonzero(sides[i + 1:] <= high + .25) < 3:
+            continue
+        # Stay near the obstruction when the visible opening is very wide.
+        return low + min(1.05, .5 * (high - low))
+    return None
+
+
+def observed_passage(points, coverage, *ends):
+    """Measure each finite swept leg and sightlines to its footprint edges."""
+    if len(coverage) != 4:
+        return False
+    angles, valid, origin, depths = coverage
+    if len(angles) < 2:
+        return False
+    rays = np.column_stack((np.cos(angles), np.sin(angles)))
+    mid = (angles[0] + angles[-1]) * .5
+    half_fov = abs(angles[-1] - angles[0]) * .5 + abs(angles[1] - angles[0]) * .5
+    start = np.zeros(2)
+    for end in ends:
+        leg = end - start
+        length = float(np.linalg.norm(leg))
+        if length < .12 or clearance(points - start, leg) < .49:
+            return False
+        along = leg / length
+        side = np.array([-along[1], along[0]])
+        if not visible(coverage, math.atan2(end[1], end[0])):
+            return False
+        # An array with a partial field of view cannot certify an unseen edge.
+        for corner in (start - .41 * side, start + .41 * side, end - .41 * side, end + .41 * side):
+            if np.linalg.norm(corner - origin) <= .49:
+                continue
+            bearing = math.atan2(corner[1] - origin[1], corner[0] - origin[0])
+            if abs(math.remainder(bearing - mid, math.tau)) > half_fov:
+                return False
+        # Intersect every raw ray with the swept rectangle. Its full length
+        # through the rectangle must precede its first return. This rejects a
+        # clear-looking chord hidden behind a wall or even one missing beam.
+        near, far = np.zeros(len(angles)), np.full(len(angles), np.inf)
+        for axis, low, high in ((along, 0., length), (side, -.41, .41)):
+            component = (origin - start) @ axis
+            speed = rays @ axis
+            parallel = np.abs(speed) < 1.e-9
+            denominator = np.where(parallel, 1., speed)
+            a, b = (low - component) / denominator, (high - component) / denominator
+            near = np.maximum(near, np.where(parallel, -np.inf, np.minimum(a, b)))
+            far = np.minimum(far, np.where(parallel, np.inf, np.maximum(a, b)))
+            far[parallel & ((component < low) | (component > high))] = -np.inf
+        # The starting footprint itself was checked against full scan returns.
+        crossed = (far >= near) & (far > .49)
+        if not np.any(crossed) or not np.all(valid[crossed] & (depths[crossed] >= far[crossed] + .05)):
+            return False
+        start = end
+    return True
 
 
 def clear_return_from_pose(points, coverage, target):
@@ -77,6 +144,7 @@ class ScanDetour:
         self.withdrawn = None
         self.return_from = None
         self.flank_from = None
+        self.flank_gate = None
         self.dock_offset = 0.0
         self.last_adjustment = -math.inf
         self.blocked = False
@@ -290,7 +358,10 @@ class ScanDetour:
             advance = max(self.front + .9, progress + 2.0)
             shifted = self.origin + self.normal * self.offset
             if self.flank_from is not None:
-                route = [self.flank_from, tuple(shifted + self.axis * advance)]
+                route = [self.flank_from]
+                if self.flank_gate is not None:
+                    route.append(self.flank_gate)
+                route.append(tuple(shifted + self.axis * advance))
             else:
                 route = [tuple(self.origin), tuple(shifted + self.axis * (self.front - .85)),
                          tuple(shifted + self.axis * advance)]
@@ -303,36 +374,64 @@ class ScanDetour:
         ahead = base @ (np.asarray(state.local_goal) - position)
         farther = base @ (np.asarray(sample_ahead(route, state.segment_index, state.projection, 2.1)) - position)
         gap = clearance(points, ahead)
-        # A wide face can hide its far corner. Inspect the newly revealed
-        # flank before entering the narrow part, while a side shift is still
-        # reachable. A central obstruction still results in an immediate stop.
-        forward_gap = min(gap, clearance(points, farther))
-        if (forward_gap < .63 and self.return_from is None and progress >= self.front - 2.0
-                and now - self.last_adjustment > .45 and np.linalg.norm(ahead) > .25):
-            tangent = ahead / np.linalg.norm(ahead)
-            along = points @ tangent
-            side = points @ np.array([-tangent[1], tangent[0]])
-            closed = (along > 0.) & (along <= 1.25) & (np.abs(side) <= .29)
-            alternatives = []
-            if not np.any(closed):
-                for change in (.22, -.22, .40, -.40):
-                    new_offset = np.clip(self.offset + change + self.start_cross, -3., 3.) - self.start_cross
-                    if (new_offset * self.offset <= 0 or abs(new_offset) < .68
-                            or abs(new_offset - self.offset) < .025):
+        # Follow the measured opening itself when both obstacle and outer
+        # boundary resolve. The global aisle's centreline may move by several
+        # grid cells between replans and cannot define the usable edge.
+        if self.return_from is None and now - self.last_adjustment > .45:
+            sign = math.copysign(1., self.offset)
+            side = base @ (sign * self.normal)
+            direction = base @ self.axis
+            cross = float((position - self.origin) @ self.normal)
+            previous = sign * (self.offset - cross)
+            lane = (measured_lane(points, direction, side, max(self.front - progress, .85), previous)
+                    if len(coverage) == 4 else None)
+            forward_gap = min(gap, clearance(points, farther))
+            tangent = ahead / max(.001, np.linalg.norm(ahead))
+            longitudinal = points @ tangent
+            closed = np.any((longitudinal > 0.) & (longitudinal <= 1.25)
+                            & (np.abs(points @ [-tangent[1], tangent[0]]) <= .29))
+            if lane is not None and abs(lane - previous) > .12 and not closed:
+                # Connect the actual pose to the measured gate, then follow
+                # its visible side. The downstream A* anchor stays live.
+                entry_station = max(self.front - .85, progress + .85)
+                exit_station = max(entry_station + 1.15, progress + 2.1)
+                entry = direction * (entry_station - progress) + side * lane
+                exit = direction * (exit_station - progress) + side * lane
+                if observed_passage(points, coverage, entry, exit):
+                    self.offset = cross + sign * lane
+                    self.flank_from = tuple(position)
+                    self.flank_gate = tuple(position + base.T @ entry)
+                    self.last_adjustment = now
+                    route = [self.flank_from, self.flank_gate, tuple(position + base.T @ exit), tuple(goal)]
+            elif (forward_gap < .63 and progress >= self.front - 2.0
+                  and abs(self.offset + self.start_cross) <= 3. and not closed):
+                # With only one boundary, stay inside the initially surveyed
+                # aisle and select the best measured finite chord in that band.
+                alternatives = []
+                lower = max(-3. - self.start_cross, self.offset - .40)
+                upper = min(3. - self.start_cross, self.offset + .40)
+                for offset in np.linspace(lower, upper, 7):
+                    if offset * self.offset <= 0. or abs(offset) < .68 or abs(offset - self.offset) < .025:
                         continue
-                    shifted = self.origin + self.normal * new_offset
+                    shifted = self.origin + self.normal * offset
                     targets = [shifted + self.axis * (progress + d) for d in (1.1, 2.1)]
                     near, far = [base @ (point - position) for point in targets]
                     free = min(clearance(points, near), clearance(points, far))
                     if free >= max(.49, forward_gap + .05) and visible(coverage, math.atan2(near[1], near[0])):
-                        alternatives.append((min(.72, free), -abs(change), new_offset, targets))
-            if alternatives:
-                _, _, self.offset, targets = max(alternatives, key=lambda item: item[:2])
-                self.last_adjustment = now
-                self.flank_from = tuple(position)
-                route = [self.flank_from, *(tuple(point) for point in targets), tuple(goal)]
+                        alternatives.append((min(.72, free), -abs(offset - self.offset), offset, targets))
+                if alternatives:
+                    _, _, self.offset, targets = max(alternatives, key=lambda item: item[:2])
+                    self.last_adjustment = now
+                    self.flank_from, self.flank_gate = tuple(position), None
+                    route = [self.flank_from, *(tuple(point) for point in targets), tuple(goal)]
+            if self.last_adjustment == now:
                 state = path_state(route, robot, 1.1)
                 ahead = base @ (np.asarray(state.local_goal) - position)
                 gap = clearance(points, ahead)
         self.blocked = gap < .41 or not visible(coverage, math.atan2(ahead[1], ahead[0]))
+        if self.flank_gate is not None and self.return_from is None and not self.blocked:
+            # The tracker aims 1.35 m ahead. At each update confirm its actual
+            # drive chord and both swept edges before advancing on this flank.
+            lead = sample_ahead(route, state.segment_index, state.projection, 1.35)
+            self.blocked = not observed_passage(points, coverage, base @ (np.asarray(lead) - position))
         return route
