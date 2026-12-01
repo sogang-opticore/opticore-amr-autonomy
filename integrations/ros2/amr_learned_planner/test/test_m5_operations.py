@@ -94,6 +94,29 @@ def test_followup_wait_cannot_replace_measured_progress_by_default(node):
     assert tick(node, 17., **data)[0] == "BLOCKED_TIMEOUT"
 
 
+def test_measured_initial_turn_toward_route_counts_as_progress_within_eight_seconds(node):
+    node.followup_navigation = True
+    goal(node, 1.)
+    rotate = dict(navigation_mode="ALIGN", shield_mode="PASS", command=[0., .60])
+    for t, yaw, error in ((1.1, 2.9, 3.1), (2.1, -2.8, 2.52), (3.1, -2.2, 1.92), (4.2, -1.85, 1.58)):
+        assert tick(node, t, odom_yaw_rad=yaw, navigation_turn_error_rad=error, **rotate)[0] == "LEARNED"
+    # Elapsed time alone does not credit another rotation late in the mission.
+    assert tick(node, 9.5, odom_yaw_rad=-1., navigation_turn_error_rad=1.35, **rotate)[0] == "WAIT_REPLAN"
+    assert tick(node, 9.6, odom_yaw_rad=-.9, navigation_turn_error_rad=1.35, **rotate)[0] == "WAIT_REPLAN"
+
+
+@pytest.mark.parametrize("opt_in,yaw,error,shield", [
+    (True, 0., 2., "PASS"), (True, .9, 3., "PASS"), (True, -.9, 2., "PASS"),
+    (True, .9, 2., "CLAMP"), (False, .9, 2., "PASS"),
+])
+def test_yaw_or_aim_alone_cannot_acknowledge_rotation(node, opt_in, yaw, error, shield):
+    node.followup_navigation = opt_in
+    goal(node, 1.)
+    rotate = dict(navigation_mode="ALIGN", shield_mode=shield, command=[0., .60])
+    tick(node, 1.1, odom_yaw_rad=0., navigation_turn_error_rad=3., **rotate)
+    assert tick(node, 4.2, odom_yaw_rad=yaw, navigation_turn_error_rad=error, **rotate)[0] == "WAIT_REPLAN"
+
+
 def test_policy_fault_dwell_fallback_recovery_and_stale_hard_stop(node):
     goal(node, 1.)
     assert tick(node, 1.1)[0] == "LEARNED"
