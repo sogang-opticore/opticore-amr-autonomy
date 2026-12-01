@@ -180,6 +180,7 @@ class OperationalArbiter(Node):
 
         position = r["odom_xy"]
         if (self.followup_navigation and healthy and r.get("status") == "NORMAL"
+                and r.get("shield_mode") == "PASS"
                 and r.get("navigation_mode") == "WAIT_CLEARANCE" and r.get("target") == [0., 0.]):
             # A fresh scan sees a broad obstruction across the retained corridor.
             # Deliberately waiting is not a drive stall. Keep A* replanning and
