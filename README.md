@@ -2,7 +2,7 @@
 
 창고 자율이동로봇(AMR)의 기존 주행기를 학습형 제어기로 교체할 수 있는지 검증한 저장소다. `opticore-amr`의 지도·위치추정·A* 전역 계획기를 유지하고, 경량 2D 환경(AMR-Lite)에서 학습한 정책을 ROS 2 Humble·Gazebo Fortress의 로봇에 연결했다. 초기에는 PPO를 실험했고, 창고 독립 평가에는 왕복 운송과 이동 장애물 회피를 교사 시연으로 학습한 모델을 사용했다.
 
-**종료 판단(2026-12-07): 기본 운용은 기존 B1을 유지한다.** B1은 기존 규칙 기반 주행기(DWA)의 명령을 중재기가 로봇에 전달하는 구성이다. 마지막으로 완료된 **5차 독립 시험**에서 후보는 520회 중 412회 무접촉 도착했고 동적 완료율이 B1보다 64.58%p 높았다. 그러나 전체 접촉률이 늘지 않는다는 기준은 입증하지 못했고, 정면 접근 중 정지한 로봇에 이동 장애물이 16회 부딪혔다. **6·7차 후보도 개발 검증에서 정지 피격이 재현돼 독립 시험에 진입하지 못했다.**
+**2026년 12월 10일 프로젝트를 종료했다. 12월 7일의 최종 기술 판정에 따라 기존 주행기 B1을 유지하고 M6 학습 주행기의 채택을 보류한다.** B1은 기존 규칙 기반 주행기(DWA)의 명령을 중재기가 로봇에 전달하는 구성이다. 마지막으로 완료된 **5차 독립 시험**에서 후보는 520회 중 412회 무접촉 도착했고 동적 완료율이 B1보다 64.58%p 높았다. 전체 접촉률 기준은 충족하지 못했고, 정면 접근 중 정지한 로봇에 이동 장애물이 16회 부딪혔다. 6·7차 후보도 개발 검증에서 정지 피격이 재현돼 독립 시험에 진입하지 못했다.
 
 ## 종료 문서
 
@@ -10,8 +10,10 @@
 |---|---|
 | 도착률이 개선됐는데 왜 B1을 유지했나? 1–7차 중 어느 시험이 실제 판정에 쓰였나? | [프로젝트 종료 보고서](docs/closeout/README.md) |
 | 작은 Lite 실험이 어떻게 창고 왕복·회피 시험으로 이어졌나? | [Phase 0–M6 개발 경과와 설계 결정](docs/closeout/milestones.md) |
+| 어떤 조건으로 실험했고, 실패·중단한 시행까지 세면 결과가 어땠나? | [Phase 0–M4 실험 상세](docs/closeout/lite-experiments.md) · [M5–M6 실험 상세](docs/closeout/warehouse-experiments.md) |
 | 센서 관측이 어떤 코드를 거쳐 로봇의 최종 속도가 되나? | [창고 주행 시스템과 계측](docs/closeout/system.md) |
 | 모델과 520쌍의 판정을 어떻게 검산하고, 어디부터 원본 bag이 필요한가? | [산출물 검산과 실험 재현](docs/closeout/reproduction.md) |
+| 특정 실험의 커밋, 보존 태그, 원자료와 시연 영상을 어디서 찾나? | [디렉터리·증거 색인](docs/closeout/evidence-and-reproduction.md) |
 
 ## 저장소 구조
 
@@ -21,6 +23,7 @@
 | [`integrations/ros2/`](integrations/ros2/) | 창고 launch, 로봇별 명령 중재·위치 보정·기록 노드, Fortress 접촉 계측 플러그인 |
 | [`experiments/`](experiments/) | 단계별 임무·실행기·결과. [실제 모델 파일](experiments/m6/models/), [5차 독립 시험](experiments/m6/worldchecked-results/README.md), [7차 종료 기록](experiments/m6/seventh/qualification-closure.json) |
 | [`scripts/`](scripts/) | M2–M6 학습 배치, Gazebo 기동, 재생·채점·검산 도구 |
+| [`media/`](media/) | [창고 우회·교행·양보 시연](media/m6-warehouse/README.md) · [17개 정책의 Lite 주행 영상과 선정 근거](media/ml-policy-drives/README.md) |
 | [`docs/`](docs/) | 종료 보고서, 단계별 규약·결과, 초기 설계 기록. [상세 디렉터리 지도](docs/REPOSITORY_STRUCTURE.md) |
 
 ## 빠른 시작
@@ -41,6 +44,6 @@
 
 10월 스파이크의 [로드맵](docs/ROADMAP.md), [아키텍처](docs/ARCHITECTURE.md), [학습 playbook](docs/EXPERIMENT_PLAYBOOK.md), [런북](docs/RUNBOOK.md), [후속 제안](docs/NEXT_STEPS.md), [코드 해설](docs/internals/README.md), [인수인계](docs/handover/README.md)는 당시의 설계와 계획을 보존한다. 이후 수행한 Post-M1 마일스톤은 위의 창고 실험 기록을 따른다.
 
-## 개발 흐름
+## 개발 이력
 
-기본 통합 브랜치는 `dev`다. `feature/*`, `fix/*`, `docs/*`를 여기서 분기해 검증 후 병합하며, 별도 `main`은 운영하지 않는다. 새 실험은 새 결과 경로에 기록하고 기존 단계의 근거는 보존한다.
+개발과 결과 통합에는 `dev` 브랜치를 사용했다. 당시의 `feature/*`, `fix/*`, `docs/*` 작업과 통합 전 측정 소스는 [커밋·태그 색인](docs/closeout/evidence-and-reproduction.md)에서 추적할 수 있다.

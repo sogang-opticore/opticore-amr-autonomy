@@ -6,7 +6,7 @@
 
 ## 현재 구조
 
-코드·실험 기록은 `dev@cc772cd`(2026-12-07)를 기준으로 한다. 여기에 덧붙인 [종료 보고서](closeout/README.md)는 실험 결과를, [검산 안내](closeout/reproduction.md)는 Git에 포함된 증거와 별도로 필요한 자료를 설명한다.
+코드·실험 판정의 기준은 `dev@cc772cd`(2026-12-07)다. 이후 시연 자료와 문서가 추가됐고 12월 10일 프로젝트를 종료했다. 파일별 접근 경로, 측정 커밋과 보존 태그는 [증거 색인](closeout/evidence-and-reproduction.md)에, 모델·판정 검산 절차는 [재현 안내](closeout/reproduction.md)에 있다.
 
 ```text
 opticore-amr-autonomy/
@@ -36,6 +36,9 @@ opticore-amr-autonomy/
 │       ├── confirmation/, replication/, multiroute/, worldchecked/  2–5차 설계·규약
 │       └── sixth/, seventh/        6·7차 사전등록·보관 도구·자격 미달 종료 기록
 ├── scripts/                        m2/–m6/ 학습·기동·재생·검산·발행 도구
+├── media/
+│   ├── m6-warehouse/               창고 개발 주행 복원·Lite 재실행 시연
+│   └── ml-policy-drives/           17개 정책의 Lite 주행·선정 결과·오프라인 뷰어
 ├── docs/
 │   ├── closeout/                   종료 보고서·개발 경과·최종 제어 구조·검산 안내
 │   ├── m2/–m6/                     Post-M1 단계별 규약·측정 결과·재현 절차
